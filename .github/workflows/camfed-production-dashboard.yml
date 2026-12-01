@@ -1,0 +1,140 @@
+run-name: Deploy camfed production dashboard by @${{ github.actor }}
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - camfed-production
+
+# AWS access keys are NOT used. Authentication is OIDC role federation (needs the
+# `id-token: write` permission below). The role is
+# camfed-production-github-dashboard-deploy in the camfed account (111542052785); its ARN
+# is the repository secret CAMFED_PRODUCTION_DASHBOARD_AWS_ROLE_ARN. The role trusts ONLY
+# this repository's `camfed-production` branch and may only push to the dashboard ECR
+# repository and update the dashboard ECS service.
+#
+# This branch is separate from internal/prod on purpose: internal/prod redeploys every OVH
+# tenant dashboard, this one deploys only camfed production (AWS ECS, af-south-1).
+#
+# IMAGE TAG IS PER COMMIT (dashboard-<sha>), never a shared alias. Terraform (patchwork-hub
+# IAC repo) owns CPU, memory, ports, IAM roles, log group and the env file; this pipeline
+# only replaces the image of the container in the current task definition.
+# The dashboard env file camfed-production-dashboard.env must exist in the
+# camfed-production-private-env bucket for tasks to start.
+env:
+  AWS_REGION: af-south-1
+  CAMFED_PRODUCTION_DASHBOARD_REPOSITORY: camfed-production-dashboard
+  CAMFED_PRODUCTION_CLUSTER: camfed-production-cluster
+  CAMFED_PRODUCTION_DASHBOARD_SERVICE_NAME: camfed-production-dashboard
+  CAMFED_PRODUCTION_DASHBOARD_CONTAINER_NAME: dashboard
+  CAMFED_PRODUCTION_DASHBOARD_IMAGE_TAG: dashboard-${{ github.sha }}
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-dashboard:
+    name: Build and push dashboard image to camfed ECR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.CAMFED_PRODUCTION_DASHBOARD_AWS_ROLE_ARN }}
+          role-session-name: camfed-dashboard-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+        with:
+          mask-password: 'true'
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Cache Docker layers
+        uses: actions/cache@v4
+        with:
+          path: /tmp/.buildx-cache-dashboard
+          key: ${{ runner.os }}-buildx-camfed-dashboard-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-buildx-camfed-dashboard-
+            ${{ runner.os }}-buildx-dashboard-
+
+      - name: Build and push dashboard image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ env.CAMFED_PRODUCTION_DASHBOARD_REPOSITORY }}
+          IMAGE_TAG: ${{ env.CAMFED_PRODUCTION_DASHBOARD_IMAGE_TAG }}
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          docker buildx build \
+            --platform linux/amd64 \
+            --cache-from type=local,src=/tmp/.buildx-cache-dashboard \
+            --cache-to type=local,dest=/tmp/.buildx-cache-dashboard-new,mode=max \
+            --build-arg SOURCE_COMMIT="${SOURCE_COMMIT}" \
+            --tag $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG \
+            --push \
+            .
+          rm -rf /tmp/.buildx-cache-dashboard
+          mv /tmp/.buildx-cache-dashboard-new /tmp/.buildx-cache-dashboard
+          echo "Pushed $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+
+  deploy-dashboard:
+    name: Deploy dashboard to camfed ECS production
+    runs-on: ubuntu-latest
+    needs: build-dashboard
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.CAMFED_PRODUCTION_DASHBOARD_AWS_ROLE_ARN }}
+          role-session-name: camfed-dashboard-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+        with:
+          mask-password: 'true'
+
+      # The task definition is resolved THROUGH the service, so the service must already
+      # exist (Terraform creates it). Only the image is replaced here.
+      - name: Download current dashboard task definition
+        run: |
+          TASK_DEF_ARN=$(aws ecs describe-services \
+            --cluster "$CAMFED_PRODUCTION_CLUSTER" \
+            --services "$CAMFED_PRODUCTION_DASHBOARD_SERVICE_NAME" \
+            --query 'services[0].taskDefinition' \
+            --output text)
+          echo "Dashboard service is currently on: $TASK_DEF_ARN"
+          aws ecs describe-task-definition \
+            --task-definition "$TASK_DEF_ARN" \
+            --query 'taskDefinition' \
+            --output json > task-definition-dashboard.json
+
+      - name: Render dashboard task definition with this commit image
+        id: task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: task-definition-dashboard.json
+          container-name: ${{ env.CAMFED_PRODUCTION_DASHBOARD_CONTAINER_NAME }}
+          image: ${{ steps.login-ecr.outputs.registry }}/${{ env.CAMFED_PRODUCTION_DASHBOARD_REPOSITORY }}:${{ env.CAMFED_PRODUCTION_DASHBOARD_IMAGE_TAG }}
+
+      - name: Deploy dashboard service
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.task-def.outputs.task-definition }}
+          service: ${{ env.CAMFED_PRODUCTION_DASHBOARD_SERVICE_NAME }}
+          cluster: ${{ env.CAMFED_PRODUCTION_CLUSTER }}
+          wait-for-service-stability: true
+          wait-for-minutes: 10
