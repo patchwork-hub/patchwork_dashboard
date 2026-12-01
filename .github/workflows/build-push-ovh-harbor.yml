@@ -54,12 +54,12 @@ env:
   # Bristolcable
   BRISTOLCABLE_HARBOR_REGISTRY: 44eda7q3.gra7.container-registry.ovh.net
   BRISTOLCABLE_HARBOR_PROJECT: bristolcable
-  BRISTOLCABLE_HARBOR_USERNAME: robot$robotbristolcable
+  BRISTOLCABLE_HARBOR_USERNAME: robot$bristolcable+bristolcable
   BRISTOLCABLE_DASHBOARD_IMAGE_TAG: dashboard-${{ github.sha }}
   # Findout
   FINDOUT_HARBOR_REGISTRY: 17559c34.c1.bhs5.container-registry.ovh.net
   FINDOUT_HARBOR_PROJECT: findout
-  FINDOUT_HARBOR_USERNAME: robot$findout
+  FINDOUT_HARBOR_USERNAME: robot$findout+findout
   FINDOUT_DASHBOARD_IMAGE_TAG: dashboard-${{ github.sha }}
   # Newsmast
   NEWSMAST_HARBOR_REGISTRY: 44eda7q3.gra7.container-registry.ovh.net
@@ -69,7 +69,7 @@ env:
   # XEMELE
   XEMELE_HARBOR_REGISTRY: jo20b4yo.c1.bhs5.container-registry.ovh.net
   XEMELE_HARBOR_PROJECT: xemele
-  XEMELE_HARBOR_USERNAME: robot$xemele
+  XEMELE_HARBOR_USERNAME: robot$xemele+xemele
   XEMELE_DASHBOARD_IMAGE_TAG: dashboard-${{ github.sha }}
   # Mome
   MOME_HARBOR_REGISTRY: 44eda7q3.gra7.container-registry.ovh.net
@@ -393,7 +393,7 @@ jobs:
 
   deploy-pouetsocial:
     name: Update PouetSocial compose file and deploy
-    runs-on: dashboard-ps-runner
+    runs-on: ubuntu-latest
     needs: build-dashboard
     env:
       COMPOSE_PROJECT_NAME: dashboard
@@ -415,28 +415,40 @@ jobs:
           echo "Updated compose file:"
           grep -E "image:" ${{ env.COMPOSE_FILE }}
 
-      - name: Copy compose file to persistent deployment directory
-        run: |
-          mkdir -p /home/ubuntu/deployment/dashboard
-          cp -f ${{ env.COMPOSE_FILE }} /home/ubuntu/deployment/dashboard/
-
-      - name: Login to OVH Harbor
-        uses: docker/login-action@v3
+      - name: Copy compose file to OVH server
+        uses: appleboy/scp-action@v0.1.7
         with:
-          registry: ${{ env.POUETSOCIAL_HARBOR_REGISTRY }}
-          username: ${{ env.POUETSOCIAL_HARBOR_USERNAME }}
-          password: ${{ secrets.POUETSOCIAL_HARBOR_PASSWORD }}
+          host: ${{ vars.POUETSOCIAL_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          source: ${{ env.COMPOSE_FILE }}
+          target: /home/ubuntu/deployment/dashboard/
+          strip_components: 0
+          overwrite: true
 
+      # Credentials (.env.dashboard) live in /home/ubuntu/deployment/credential/ and are placed manually; CI never writes them.
       - name: Deploy PouetSocial dashboard with docker compose
-        working-directory: /home/ubuntu/deployment/dashboard
-        run: |
-          docker compose -f ${{ env.COMPOSE_FILE }} -p ${{ env.COMPOSE_PROJECT_NAME }} down
-          docker compose -f ${{ env.COMPOSE_FILE }} -p ${{ env.COMPOSE_PROJECT_NAME }} pull
-          docker compose -f ${{ env.COMPOSE_FILE }} -p ${{ env.COMPOSE_PROJECT_NAME }} up -d
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ vars.POUETSOCIAL_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+            cd /home/ubuntu/deployment/dashboard
+            export COMPOSE_PROJECT_NAME=dashboard
+            export DASHBOARD_ENV_FILE=/home/ubuntu/deployment/credential/.env.dashboard
+            export DASHBOARD_PORT=3001
+            echo "${{ secrets.POUETSOCIAL_HARBOR_PASSWORD }}" | docker login "${{ env.POUETSOCIAL_HARBOR_REGISTRY }}" -u '${{ env.POUETSOCIAL_HARBOR_USERNAME }}' --password-stdin
+            docker compose -f ${{ env.COMPOSE_FILE }} -p ${{ env.COMPOSE_PROJECT_NAME }} down
+            docker compose -f ${{ env.COMPOSE_FILE }} -p ${{ env.COMPOSE_PROJECT_NAME }} pull
+            docker compose -f ${{ env.COMPOSE_FILE }} -p ${{ env.COMPOSE_PROJECT_NAME }} up -d
+            docker compose -f ${{ env.COMPOSE_FILE }} -p ${{ env.COMPOSE_PROJECT_NAME }} ps
 
   deploy-lhumanite:
     name: Update L'Humanité Social compose file and deploy
-    runs-on: dashboard-lhumanite-social-runner
+    runs-on: ubuntu-latest
     needs: build-dashboard
     steps:
       - name: Checkout code
@@ -454,27 +466,36 @@ jobs:
           echo "Updated compose file:"
           grep -E "image:" ${{ env.COMPOSE_FILE }}
 
-      - name: Copy compose file to persistent deployment directory
-        run: |
-          mkdir -p /home/ubuntu/deployment/dashboard
-          cp -f ${{ env.COMPOSE_FILE }} /home/ubuntu/deployment/dashboard/
-
-      - name: Login to OVH Harbor
-        uses: docker/login-action@v3
+      - name: Copy compose file to OVH server
+        uses: appleboy/scp-action@v0.1.7
         with:
-          registry: ${{ env.LHUMANITE_HARBOR_REGISTRY }}
-          username: ${{ env.LHUMANITE_HARBOR_USERNAME }}
-          password: ${{ secrets.LHUMANITE_SOCIAL_HARBOR_PASSWORD }}
+          host: ${{ vars.LHUMANITE_SOCIAL_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          source: ${{ env.COMPOSE_FILE }}
+          target: /home/ubuntu/deployment/dashboard/
+          strip_components: 0
+          overwrite: true
 
+      # Credentials (.env.dashboard) live in /home/ubuntu/deployment/credential/ and are placed manually; CI never writes them.
       - name: Deploy L'Humanité Social dashboard with docker compose
-        working-directory: /home/ubuntu/deployment/dashboard
-        run: |
-          docker compose -f ${{ env.COMPOSE_FILE }} pull
-          docker compose -f ${{ env.COMPOSE_FILE }} up -d
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ vars.LHUMANITE_SOCIAL_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+            cd /home/ubuntu/deployment/dashboard
+            echo "${{ secrets.LHUMANITE_SOCIAL_HARBOR_PASSWORD }}" | docker login "${{ env.LHUMANITE_HARBOR_REGISTRY }}" -u '${{ env.LHUMANITE_HARBOR_USERNAME }}' --password-stdin
+            docker compose -f ${{ env.COMPOSE_FILE }} pull
+            docker compose -f ${{ env.COMPOSE_FILE }} up -d
+            docker compose -f ${{ env.COMPOSE_FILE }} ps
 
   deploy-ouest-france:
     name: Update Ouest-France Social compose file and deploy
-    runs-on: dashboard-ouest-france-social-runner
+    runs-on: ubuntu-latest
     needs: build-dashboard
     steps:
       - name: Checkout code
@@ -492,27 +513,36 @@ jobs:
           echo "Updated compose file:"
           grep -E "image:" ${{ env.COMPOSE_FILE }}
 
-      - name: Copy compose file to persistent deployment directory
-        run: |
-          mkdir -p /home/ubuntu/deployment/dashboard
-          cp -f ${{ env.COMPOSE_FILE }} /home/ubuntu/deployment/dashboard/
-
-      - name: Login to OVH Harbor
-        uses: docker/login-action@v3
+      - name: Copy compose file to OVH server
+        uses: appleboy/scp-action@v0.1.7
         with:
-          registry: ${{ env.OUEST_FRANCE_HARBOR_REGISTRY }}
-          username: ${{ env.OUEST_FRANCE_HARBOR_USERNAME }}
-          password: ${{ secrets.OUEST_FRANCE_SOCIAL_HARBOR_PASSWORD }}
+          host: ${{ vars.OUEST_FRANCE_SOCIAL_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          source: ${{ env.COMPOSE_FILE }}
+          target: /home/ubuntu/deployment/dashboard/
+          strip_components: 0
+          overwrite: true
 
+      # Credentials (.env.dashboard) live in /home/ubuntu/deployment/credential/ and are placed manually; CI never writes them.
       - name: Deploy Ouest-France Social dashboard with docker compose
-        working-directory: /home/ubuntu/deployment/dashboard
-        run: |
-          docker compose -f ${{ env.COMPOSE_FILE }} pull
-          docker compose -f ${{ env.COMPOSE_FILE }} up -d
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ vars.OUEST_FRANCE_SOCIAL_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+            cd /home/ubuntu/deployment/dashboard
+            echo "${{ secrets.OUEST_FRANCE_SOCIAL_HARBOR_PASSWORD }}" | docker login "${{ env.OUEST_FRANCE_HARBOR_REGISTRY }}" -u '${{ env.OUEST_FRANCE_HARBOR_USERNAME }}' --password-stdin
+            docker compose -f ${{ env.COMPOSE_FILE }} pull
+            docker compose -f ${{ env.COMPOSE_FILE }} up -d
+            docker compose -f ${{ env.COMPOSE_FILE }} ps
 
   deploy-democracybookclub:
     name: Update Democracy Book Club compose file and deploy
-    runs-on: democracybookclub-d-runner
+    runs-on: ubuntu-latest
     needs: build-dashboard
     steps:
       - name: Checkout code
@@ -530,27 +560,36 @@ jobs:
           echo "Updated compose file:"
           grep -E "image:" ${{ env.COMPOSE_FILE }}
 
-      - name: Copy compose file to persistent deployment directory
-        run: |
-          mkdir -p /home/ubuntu/deployment/dashboard
-          cp -f ${{ env.COMPOSE_FILE }} /home/ubuntu/deployment/dashboard/
-
-      - name: Login to OVH Harbor
-        uses: docker/login-action@v3
+      - name: Copy compose file to OVH server
+        uses: appleboy/scp-action@v0.1.7
         with:
-          registry: ${{ env.DEMOCRACYBOOKCLUB_HARBOR_REGISTRY }}
-          username: ${{ env.DEMOCRACYBOOKCLUB_HARBOR_USERNAME }}
-          password: ${{ secrets.DEMOCRACYBOOKCLUB_HARBOR_PASSWORD }}
+          host: ${{ vars.DEMOCRACYBOOKCLUB_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          source: ${{ env.COMPOSE_FILE }}
+          target: /home/ubuntu/deployment/dashboard/
+          strip_components: 0
+          overwrite: true
 
+      # Credentials (.env.dashboard) live in /home/ubuntu/deployment/credential/ and are placed manually; CI never writes them.
       - name: Deploy Democracy Book Club dashboard with docker compose
-        working-directory: /home/ubuntu/deployment/dashboard
-        run: |
-          docker compose -f ${{ env.COMPOSE_FILE }} pull
-          docker compose -f ${{ env.COMPOSE_FILE }} up -d
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ vars.DEMOCRACYBOOKCLUB_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+            cd /home/ubuntu/deployment/dashboard
+            echo "${{ secrets.DEMOCRACYBOOKCLUB_HARBOR_PASSWORD }}" | docker login "${{ env.DEMOCRACYBOOKCLUB_HARBOR_REGISTRY }}" -u '${{ env.DEMOCRACYBOOKCLUB_HARBOR_USERNAME }}' --password-stdin
+            docker compose -f ${{ env.COMPOSE_FILE }} pull
+            docker compose -f ${{ env.COMPOSE_FILE }} up -d
+            docker compose -f ${{ env.COMPOSE_FILE }} ps
 
   deploy-nithecs:
     name: Update Nithecs compose file and deploy
-    runs-on: nithecs-d-runner
+    runs-on: ubuntu-latest
     needs: build-dashboard
     steps:
       - name: Checkout code
@@ -568,27 +607,36 @@ jobs:
           echo "Updated compose file:"
           grep -E "image:" ${{ env.COMPOSE_FILE }}
 
-      - name: Copy compose file to persistent deployment directory
-        run: |
-          mkdir -p /home/ubuntu/deployment/dashboard
-          cp -f ${{ env.COMPOSE_FILE }} /home/ubuntu/deployment/dashboard/
-
-      - name: Login to OVH Harbor
-        uses: docker/login-action@v3
+      - name: Copy compose file to OVH server
+        uses: appleboy/scp-action@v0.1.7
         with:
-          registry: ${{ env.NITHECS_HARBOR_REGISTRY }}
-          username: ${{ env.NITHECS_HARBOR_USERNAME }}
-          password: ${{ secrets.NITHECS_HARBOR_PASSWORD }}
+          host: ${{ vars.NITHECS_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          source: ${{ env.COMPOSE_FILE }}
+          target: /home/ubuntu/deployment/dashboard/
+          strip_components: 0
+          overwrite: true
 
+      # Credentials (.env.dashboard) live in /home/ubuntu/deployment/credential/ and are placed manually; CI never writes them.
       - name: Deploy Nithecs dashboard with docker compose
-        working-directory: /home/ubuntu/deployment/dashboard
-        run: |
-          docker compose -f ${{ env.COMPOSE_FILE }} pull
-          docker compose -f ${{ env.COMPOSE_FILE }} up -d
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ vars.NITHECS_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+            cd /home/ubuntu/deployment/dashboard
+            echo "${{ secrets.NITHECS_HARBOR_PASSWORD }}" | docker login "${{ env.NITHECS_HARBOR_REGISTRY }}" -u '${{ env.NITHECS_HARBOR_USERNAME }}' --password-stdin
+            docker compose -f ${{ env.COMPOSE_FILE }} pull
+            docker compose -f ${{ env.COMPOSE_FILE }} up -d
+            docker compose -f ${{ env.COMPOSE_FILE }} ps
 
   deploy-csidnet:
     name: Update Csidnet compose file and deploy
-    runs-on: csidnet-d-runner
+    runs-on: ubuntu-latest
     needs: build-dashboard
     steps:
       - name: Checkout code
@@ -606,28 +654,36 @@ jobs:
           echo "Updated compose file:"
           grep -E "image:" ${{ env.COMPOSE_FILE }}
 
-      - name: Copy compose file to persistent deployment directory
-        run: |
-          mkdir -p /home/ubuntu/deployment/dashboard
-          cp -f ${{ env.COMPOSE_FILE }} /home/ubuntu/deployment/dashboard/
-
-      - name: Login to OVH Harbor
-        uses: docker/login-action@v3
+      - name: Copy compose file to OVH server
+        uses: appleboy/scp-action@v0.1.7
         with:
-          registry: ${{ env.CSIDNET_HARBOR_REGISTRY }}
-          username: ${{ env.CSIDNET_HARBOR_USERNAME }}
-          password: ${{ secrets.CSIDNET_HARBOR_PASSWORD }}
+          host: ${{ vars.CSIDNET_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          source: ${{ env.COMPOSE_FILE }}
+          target: /home/ubuntu/deployment/dashboard/
+          strip_components: 0
+          overwrite: true
 
+      # Credentials (.env.dashboard) live in /home/ubuntu/deployment/credential/ and are placed manually; CI never writes them.
       - name: Deploy Csidnet dashboard with docker compose
-        working-directory: /home/ubuntu/deployment/dashboard
-        run: |
-          docker compose -f ${{ env.COMPOSE_FILE }} pull
-          docker compose -f ${{ env.COMPOSE_FILE }} up -d
-
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ vars.CSIDNET_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+            cd /home/ubuntu/deployment/dashboard
+            echo "${{ secrets.CSIDNET_HARBOR_PASSWORD }}" | docker login "${{ env.CSIDNET_HARBOR_REGISTRY }}" -u '${{ env.CSIDNET_HARBOR_USERNAME }}' --password-stdin
+            docker compose -f ${{ env.COMPOSE_FILE }} pull
+            docker compose -f ${{ env.COMPOSE_FILE }} up -d
+            docker compose -f ${{ env.COMPOSE_FILE }} ps
 
   deploy-bristolcable:
     name: Update bristolcable compose file and deploy
-    runs-on: bristolcable-d-runner
+    runs-on: ubuntu-latest
     needs: build-dashboard
     steps:
       - name: Checkout code
@@ -645,28 +701,36 @@ jobs:
           echo "Updated compose file:"
           grep -E "image:" ${{ env.COMPOSE_FILE }}
 
-      - name: Copy compose file to persistent deployment directory
-        run: |
-          mkdir -p /home/ubuntu/deployment/dashboard
-          cp -f ${{ env.COMPOSE_FILE }} /home/ubuntu/deployment/dashboard/
-
-      - name: Login to OVH Harbor
-        uses: docker/login-action@v3
+      - name: Copy compose file to OVH server
+        uses: appleboy/scp-action@v0.1.7
         with:
-          registry: ${{ env.BRISTOLCABLE_HARBOR_REGISTRY }}
-          username: ${{ env.BRISTOLCABLE_HARBOR_USERNAME }}
-          password: ${{ secrets.BRISTOLCABLE_HARBOR_PASSWORD }}
+          host: ${{ vars.BRISTOLCABLE_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          source: ${{ env.COMPOSE_FILE }}
+          target: /home/ubuntu/deployment/dashboard/
+          strip_components: 0
+          overwrite: true
 
+      # Credentials (.env.dashboard) live in /home/ubuntu/deployment/credential/ and are placed manually; CI never writes them.
       - name: Deploy Bristolcable dashboard with docker compose
-        working-directory: /home/ubuntu/deployment/dashboard
-        run: |
-          docker compose -f ${{ env.COMPOSE_FILE }} pull
-          docker compose -f ${{ env.COMPOSE_FILE }} up -d
-
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ vars.BRISTOLCABLE_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+            cd /home/ubuntu/deployment/dashboard
+            echo "${{ secrets.BRISTOLCABLE_HARBOR_PASSWORD }}" | docker login "${{ env.BRISTOLCABLE_HARBOR_REGISTRY }}" -u '${{ env.BRISTOLCABLE_HARBOR_USERNAME }}' --password-stdin
+            docker compose -f ${{ env.COMPOSE_FILE }} pull
+            docker compose -f ${{ env.COMPOSE_FILE }} up -d
+            docker compose -f ${{ env.COMPOSE_FILE }} ps
 
   deploy-findout:
     name: Update findout compose file and deploy
-    runs-on: findout-d-runner
+    runs-on: ubuntu-latest
     needs: build-dashboard
     steps:
       - name: Checkout code
@@ -684,27 +748,36 @@ jobs:
           echo "Updated compose file:"
           grep -E "image:" ${{ env.COMPOSE_FILE }}
 
-      - name: Copy compose file to persistent deployment directory
-        run: |
-          mkdir -p /home/ubuntu/deployment/dashboard
-          cp -f ${{ env.COMPOSE_FILE }} /home/ubuntu/deployment/dashboard/
-
-      - name: Login to OVH Harbor
-        uses: docker/login-action@v3
+      - name: Copy compose file to OVH server
+        uses: appleboy/scp-action@v0.1.7
         with:
-          registry: ${{ env.FINDOUT_HARBOR_REGISTRY }}
-          username: ${{ env.FINDOUT_HARBOR_USERNAME }}
-          password: ${{ secrets.FINDOUT_HARBOR_PASSWORD }}
+          host: ${{ vars.FINDOUT_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          source: ${{ env.COMPOSE_FILE }}
+          target: /home/ubuntu/deployment/dashboard/
+          strip_components: 0
+          overwrite: true
 
+      # Credentials (.env.dashboard) live in /home/ubuntu/deployment/credential/ and are placed manually; CI never writes them.
       - name: Deploy Findout dashboard with docker compose
-        working-directory: /home/ubuntu/deployment/dashboard
-        run: |
-          docker compose -f ${{ env.COMPOSE_FILE }} pull
-          docker compose -f ${{ env.COMPOSE_FILE }} up -d
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ vars.FINDOUT_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+            cd /home/ubuntu/deployment/dashboard
+            echo "${{ secrets.FINDOUT_HARBOR_PASSWORD }}" | docker login "${{ env.FINDOUT_HARBOR_REGISTRY }}" -u '${{ env.FINDOUT_HARBOR_USERNAME }}' --password-stdin
+            docker compose -f ${{ env.COMPOSE_FILE }} pull
+            docker compose -f ${{ env.COMPOSE_FILE }} up -d
+            docker compose -f ${{ env.COMPOSE_FILE }} ps
 
   deploy-xemele:
     name: Update XEMELE compose file and deploy
-    runs-on: xemele-d-runner
+    runs-on: ubuntu-latest
     needs: build-dashboard
     steps:
       - name: Checkout code
@@ -722,27 +795,36 @@ jobs:
           echo "Updated compose file:"
           grep -E "image:" ${{ env.COMPOSE_FILE }}
 
-      - name: Copy compose file to persistent deployment directory
-        run: |
-          mkdir -p /home/ubuntu/deployment/dashboard
-          cp -f ${{ env.COMPOSE_FILE }} /home/ubuntu/deployment/dashboard/
-
-      - name: Login to OVH Harbor
-        uses: docker/login-action@v3
+      - name: Copy compose file to OVH server
+        uses: appleboy/scp-action@v0.1.7
         with:
-          registry: ${{ env.XEMELE_HARBOR_REGISTRY }}
-          username: ${{ env.XEMELE_HARBOR_USERNAME }}
-          password: ${{ secrets.XEMELE_HARBOR_PASSWORD }}
+          host: ${{ vars.XEMELE_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          source: ${{ env.COMPOSE_FILE }}
+          target: /home/ubuntu/deployment/dashboard/
+          strip_components: 0
+          overwrite: true
 
+      # Credentials (.env.dashboard) live in /home/ubuntu/deployment/credential/ and are placed manually; CI never writes them.
       - name: Deploy Xemele dashboard with docker compose
-        working-directory: /home/ubuntu/deployment/dashboard
-        run: |
-          docker compose -f ${{ env.COMPOSE_FILE }} pull
-          docker compose -f ${{ env.COMPOSE_FILE }} up -d
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ vars.XEMELE_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+            cd /home/ubuntu/deployment/dashboard
+            echo "${{ secrets.XEMELE_HARBOR_PASSWORD }}" | docker login "${{ env.XEMELE_HARBOR_REGISTRY }}" -u '${{ env.XEMELE_HARBOR_USERNAME }}' --password-stdin
+            docker compose -f ${{ env.COMPOSE_FILE }} pull
+            docker compose -f ${{ env.COMPOSE_FILE }} up -d
+            docker compose -f ${{ env.COMPOSE_FILE }} ps
 
   deploy-mome:
     name: Update MOME compose file and deploy
-    runs-on: mome-d-runner
+    runs-on: ubuntu-latest
     needs: build-dashboard
     steps:
       - name: Checkout code
@@ -760,23 +842,32 @@ jobs:
           echo "Updated compose file:"
           grep -E "image:" ${{ env.COMPOSE_FILE }}
 
-      - name: Copy compose file to persistent deployment directory
-        run: |
-          mkdir -p /home/ubuntu/deployment/dashboard
-          cp -f ${{ env.COMPOSE_FILE }} /home/ubuntu/deployment/dashboard/
-
-      - name: Login to OVH Harbor
-        uses: docker/login-action@v3
+      - name: Copy compose file to OVH server
+        uses: appleboy/scp-action@v0.1.7
         with:
-          registry: ${{ env.MOME_HARBOR_REGISTRY }}
-          username: ${{ env.MOME_HARBOR_USERNAME }}
-          password: ${{ secrets.MOME_HARBOR_PASSWORD }}
+          host: ${{ vars.MOME_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          source: ${{ env.COMPOSE_FILE }}
+          target: /home/ubuntu/deployment/dashboard/
+          strip_components: 0
+          overwrite: true
 
+      # Credentials (.env.dashboard) live in /home/ubuntu/deployment/credential/ and are placed manually; CI never writes them.
       - name: Deploy Mome dashboard with docker compose
-        working-directory: /home/ubuntu/deployment/dashboard
-        run: |
-          docker compose -f ${{ env.COMPOSE_FILE }} pull
-          docker compose -f ${{ env.COMPOSE_FILE }} up -d
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ vars.MOME_SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+            cd /home/ubuntu/deployment/dashboard
+            echo "${{ secrets.MOME_HARBOR_PASSWORD }}" | docker login "${{ env.MOME_HARBOR_REGISTRY }}" -u '${{ env.MOME_HARBOR_USERNAME }}' --password-stdin
+            docker compose -f ${{ env.COMPOSE_FILE }} pull
+            docker compose -f ${{ env.COMPOSE_FILE }} up -d
+            docker compose -f ${{ env.COMPOSE_FILE }} ps
 
   deploy-newsmast:
     name: Update Newsmast compose file and deploy
