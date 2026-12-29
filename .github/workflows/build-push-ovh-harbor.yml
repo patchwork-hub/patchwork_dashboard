@@ -97,7 +97,7 @@ env:
   THEFINCH_HARBOR_USERNAME: robot$thefinch
   THEFINCH_DASHBOARD_IMAGE_TAG: dashboard-${{ github.sha }}
   # Loopspider
-  LOOPSPIDER_HARBOR_REGISTRY: 44eda7q3.gra7.container-registry.ovh.net
+  LOOPSPIDER_HARBOR_REGISTRY: d3r5hv0f.eu-west-par.container-registry.ovh.net
   LOOPSPIDER_HARBOR_PROJECT: loopsider
   LOOPSPIDER_HARBOR_USERNAME: robot$loopsider+loopsider
   LOOPSPIDER_DASHBOARD_IMAGE_TAG: dashboard-${{ github.sha }}
